@@ -1,46 +1,40 @@
-// Tiny static server for game/ (Node 22, standard library only) so the entry
-// plays locally with no build step: `node serve.ts` → http://localhost:8080
-import { createReadStream, statSync } from 'node:fs';
+// Tiny static server for playing TWINPRINT locally: `node serve.ts`,
+// then open http://localhost:8080. Standard library only, no network calls
+// from the game itself; it serves game/ and nothing else.
+
 import { createServer } from 'node:http';
-import { extname, join, normalize, resolve, sep } from 'node:path';
+import { readFile } from 'node:fs/promises';
+import { extname, join, normalize } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-const root = resolve(fileURLToPath(new URL('./game', import.meta.url)));
-const args = process.argv.slice(2);
-const portIndex = args.indexOf('--port');
-const requested = portIndex === -1 ? 8080 : Number(args[portIndex + 1]);
-const port = Number.isInteger(requested) && requested > 0 && requested < 65536 ? requested : 8080;
+const root = join(fileURLToPath(new URL('.', import.meta.url)), 'game');
+const port = Number(process.env.PORT || 8080);
 
-const MIME: Record<string, string> = {
+const TYPES: Record<string, string> = {
   '.html': 'text/html; charset=utf-8',
   '.js': 'text/javascript; charset=utf-8',
-  '.mjs': 'text/javascript; charset=utf-8',
   '.css': 'text/css; charset=utf-8',
-  '.json': 'application/json; charset=utf-8',
+  '.json': 'application/json',
   '.png': 'image/png',
   '.jpg': 'image/jpeg',
-  '.jpeg': 'image/jpeg',
   '.svg': 'image/svg+xml',
-  '.ico': 'image/x-icon',
-  '.txt': 'text/plain; charset=utf-8',
 };
 
-createServer((request, response) => {
-  const url = new URL(request.url ?? '/', 'http://localhost');
-  const rel = normalize(decodeURIComponent(url.pathname)).replace(/^[/\\]+/, '');
-  const file = resolve(join(root, rel === '' ? 'index.html' : rel));
-  if (file !== root && !file.startsWith(root + sep)) {
-    response.writeHead(403).end('forbidden');
+createServer(async (req, res) => {
+  const url = new URL(req.url || '/', 'http://localhost');
+  const rel = normalize(decodeURIComponent(url.pathname)).replace(/^(\.\.[/\\])+/, '');
+  const path = join(root, rel === '/' || rel === '.' ? 'index.html' : rel);
+  if (!path.startsWith(root)) {
+    res.writeHead(403).end('forbidden');
     return;
   }
-  let target = file;
   try {
-    if (statSync(target).isDirectory()) target = join(target, 'index.html');
-    statSync(target);
+    const body = await readFile(path);
+    res.writeHead(200, { 'content-type': TYPES[extname(path)] || 'application/octet-stream' });
+    res.end(body);
   } catch {
-    response.writeHead(404).end('not found');
-    return;
+    res.writeHead(404).end('not found');
   }
-  response.writeHead(200, { 'content-type': MIME[extname(target)] ?? 'application/octet-stream' });
-  createReadStream(target).pipe(response);
-}).listen(port, () => console.log(`TWINPRINT at http://localhost:${port}`));
+}).listen(port, () => {
+  console.log(`TWINPRINT at http://localhost:${port}`);
+});

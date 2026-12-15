@@ -1,172 +1,135 @@
-// TWINPRINT data: 12 bright daylight scenes, 20 forger tricks, 3 difficulties.
-// 12 scenes x 20 tricks x 3 difficulties = 720 round combinations, all generated
-// from the object tables below. Every object carries the properties a trick can
-// bend (color, pattern, number, letter, count, lit, open, hat, hands, shadow),
-// so a difference is always a named, visible change with the forger's signature.
+// TWINPRINT content tables: 12 bright daylight scenes, 20 forger tricks,
+// 3 difficulties. 12 x 20 x 3 = 720 possible rounds, every one generated
+// from these tables plus a seed. No night, no lanterns, no harbour gloom:
+// the forger works at noon, in public, where everyone can see him.
 
-export const COLORS = [
-  ['red', '#e23b3b'], ['orange', '#f07f13'], ['amber', '#f5b301'], ['green', '#2fa84f'],
-  ['teal', '#0e9aa7'], ['blue', '#2470c9'], ['violet', '#7b4fc9'], ['pink', '#ef6aa5'],
-  ['brown', '#9a5b33'], ['cream', '#f3e5c3'], ['white', '#ffffff'], ['ink', '#26324a'],
+export const COUNT_LINE = '12 SCENES × 20 FORGER TRICKS × 3 DIFFICULTIES = 720 ROUNDS';
+
+export const DIFFICULTIES = [
+  { id: 0, name: 'APPRENTICE', diffs: 7, seconds: 110, blurb: '7 changes · 110s' },
+  { id: 1, name: 'DETECTIVE', diffs: 9, seconds: 95, blurb: '9 changes · 95s' },
+  { id: 2, name: 'MASTER EYE', diffs: 12, seconds: 85, blurb: '12 changes · 85s' },
 ];
-export const colorName = (i) => COLORS[((i % COLORS.length) + COLORS.length) % COLORS.length][0];
-export const colorHex = (i) => COLORS[((i % COLORS.length) + COLORS.length) % COLORS.length][1];
 
-export function mulberry(seed) {
-  let a = seed >>> 0;
-  return function () {
+// Each scene: a daylight place, its sky/ground bands, a palette the props
+// are painted from, and the prop types that belong there.
+export const SCENES = [
+  { name: 'Morning Market', sky: '#aee7ff', far: '#ffd9a0', ground: '#f7c873',
+    palette: ['#ff5d47', '#ffb703', '#2ec4b6', '#4361ee', '#ef476f', '#06d6a0'],
+    props: ['stall', 'crate', 'basket', 'sign', 'jar', 'umbrella', 'flag', 'pot'] },
+  { name: 'Bus Station', sky: '#bde0fe', far: '#ffc8dd', ground: '#d8d3c3',
+    palette: ['#4361ee', '#ffbe0b', '#fb5607', '#3a86ff', '#8338ec', '#06d6a0'],
+    props: ['sign', 'bench', 'clock', 'window', 'flag', 'balloon', 'crate', 'hat'] },
+  { name: 'Botanical Park', sky: '#caffbf', far: '#9bf6ff', ground: '#8ac926',
+    palette: ['#ff595e', '#ffca3a', '#6a4c93', '#1982c4', '#8ac926', '#ff9770'],
+    props: ['tree', 'pot', 'bench', 'kite', 'ball', 'flag', 'basket', 'umbrella'] },
+  { name: 'Bicycle Workshop', sky: '#fdffb6', far: '#ffc6ff', ground: '#e0c9a6',
+    palette: ['#ef476f', '#ffd166', '#06d6a0', '#118ab2', '#073b4c', '#ff9770'],
+    props: ['wheel', 'sign', 'crate', 'jar', 'clock', 'window', 'ball', 'hat'] },
+  { name: 'Warung Kitchen', sky: '#ffe5d9', far: '#ffd7ba', ground: '#f4a261',
+    palette: ['#e63946', '#f1fa8c', '#2a9d8f', '#e76f51', '#457b9d', '#ffb703'],
+    props: ['cup', 'jar', 'pot', 'sign', 'basket', 'window', 'stall', 'bottle'] },
+  { name: 'Sunny Pier', sky: '#a0e7e5', far: '#fbe8a6', ground: '#f4d35e',
+    palette: ['#ee6c4d', '#3d5a80', '#98c1d9', '#e0fbfc', '#f2cc8f', '#81b29a'],
+    props: ['umbrella', 'flag', 'crate', 'ball', 'sign', 'kite', 'basket', 'balloon'] },
+  { name: 'Schoolyard', sky: '#bdb2ff', far: '#ffc6ff', ground: '#a7c957',
+    palette: ['#ff006e', '#fb5607', '#ffbe0b', '#3a86ff', '#8338ec', '#06d6a0'],
+    props: ['ball', 'flag', 'tree', 'bench', 'window', 'clock', 'kite', 'book'] },
+  { name: 'Bakery Counter', sky: '#fff1d6', far: '#ffd6a5', ground: '#e8b478',
+    palette: ['#bc4749', '#f2cc8f', '#6a994e', '#386641', '#dda15e', '#606c38'],
+    props: ['jar', 'cup', 'basket', 'sign', 'stall', 'bottle', 'pot', 'book'] },
+  { name: 'Train Platform', sky: '#caf0f8', far: '#ade8f4', ground: '#cfd8dc',
+    palette: ['#0077b6', '#00b4d8', '#ffb703', '#fb8500', '#023047', '#8ecae6'],
+    props: ['clock', 'sign', 'bench', 'window', 'crate', 'flag', 'hat', 'balloon'] },
+  { name: 'Garden Nursery', sky: '#d8f3dc', far: '#b7e4c7', ground: '#95d5b2',
+    palette: ['#d00000', '#ffba08', '#3f88c5', '#032b43', '#136f63', '#f4d35e'],
+    props: ['pot', 'tree', 'basket', 'jar', 'sign', 'umbrella', 'bottle', 'flag'] },
+  { name: 'Toy Stall', sky: '#ffc8dd', far: '#ffafcc', ground: '#bde0fe',
+    palette: ['#ff595e', '#ffca3a', '#8ac926', '#1982c4', '#6a4c93', '#ff9770'],
+    props: ['ball', 'kite', 'balloon', 'book', 'crate', 'hat', 'flag', 'stall'] },
+  { name: 'Beach Boardwalk', sky: '#90e0ef', far: '#caf0f8', ground: '#ffe5a8',
+    palette: ['#ef476f', '#ffd166', '#06d6a0', '#118ab2', '#ff9770', '#073b4c'],
+    props: ['umbrella', 'ball', 'kite', 'basket', 'sign', 'flag', 'balloon', 'bench'] },
+];
+
+// The 20 tricks. `say` is the forger's intent in words, used by the
+// NEXT / THEN strip and the codex. `apply` mutates the forged copy of one
+// prop and returns the click targets (panel-local points) for the change.
+export const TRICKS = [
+  { id: 'recolor', name: 'REPAINT', say: 'he repaints one thing a loud new colour',
+    apply(p, rng, scene) { p.color = farColour(p.color, scene.palette, rng); return [at(p)]; } },
+  { id: 'vanish', name: 'POCKETED', say: 'he pockets one thing entirely',
+    apply(p) { const t = at(p); p.visible = false; return [t]; } },
+  { id: 'twin', name: 'TWINNED', say: 'he sneaks in a twin of one thing',
+    apply(p, rng, scene, extras) {
+      const twin = { ...p, x: clamp(p.x + (rng() < 0.5 ? -64 : 64), 40, 560), y: clamp(p.y + 26, 60, 480) };
+      extras.push(twin); return [at(twin)];
+    } },
+  { id: 'shift', name: 'NUDGED', say: 'he nudges one thing sideways',
+    apply(p, rng) { p.x = clamp(p.x + (rng() < 0.5 ? -46 : 46), 36, 564); return [at(p)]; } },
+  { id: 'tilt', name: 'TILTED', say: 'he leaves one thing crooked',
+    apply(p) { p.rot = 0.42; return [at(p)]; } },
+  { id: 'grow', name: 'SWOLLEN', say: 'he inflates one thing',
+    apply(p) { p.s *= 1.55; return [at(p)]; } },
+  { id: 'shrink', name: 'SHRUNK', say: 'he shrinks one thing',
+    apply(p) { p.s *= 0.55; return [at(p)]; } },
+  { id: 'renumber', name: 'RENUMBERED', say: 'he rewrites one number',
+    apply(p, rng) { p.num = (p.num + 3 + Math.floor(rng() * 5)) % 10; return [at(p)]; } },
+  { id: 'restripe', name: 'RESTRIPED', say: 'he re-stripes one thing',
+    apply(p) { p.pattern = (p.pattern + 1) % 3; return [at(p)]; } },
+  { id: 'flip', name: 'MIRRORED', say: 'he mirrors one thing',
+    apply(p) { p.flip = !p.flip; p.rot = p.rot === 0 ? 0.18 : -p.rot; return [at(p)]; } },
+  { id: 'shutter', name: 'SHUTTERED', say: 'he shuts one thing that stood open',
+    apply(p) { p.open = !p.open; return [at(p)]; } },
+  { id: 'emblem', name: 'REBADGED', say: 'he swaps one badge for another',
+    apply(p) { p.emblem = (p.emblem + 1) % 4; return [at(p)]; } },
+  { id: 'band', name: 'BANDED', say: 'he paints an extra band on one thing',
+    apply(p) { p.bands = (p.bands + 2) % 4; return [at(p)]; } },
+  { id: 'swapcol', name: 'SWAP-PAINTED', say: 'he swaps the two colours of one thing',
+    apply(p) { const c = p.color; p.color = p.color2; p.color2 = c; return [at(p)]; } },
+  { id: 'lift', name: 'LIFTED', say: 'he lifts one thing off the ground',
+    apply(p) { p.y = clamp(p.y - 44, 52, 484); return [at(p)]; } },
+  { id: 'cap', name: 'RECAPPED', say: 'he changes the cap on one thing',
+    apply(p) { p.cap = (p.cap + 1) % 3; return [at(p)]; } },
+  { id: 'fade', name: 'FADED', say: 'he fades one thing to a ghost',
+    apply(p) { p.alpha = 0.32; return [at(p)]; } },
+  { id: 'ink', name: 'RE-INKED', say: 'he re-inks one outline in red',
+    apply(p) { p.ink = '#e63946'; p.inkWidth = 7; return [at(p)]; } },
+  { id: 'sprout', name: 'SPROUTED', say: 'he plants a sprout on one thing',
+    apply(p) { p.sprout = true; return [{ x: p.x, y: p.y - 34 * p.s }]; } },
+  { id: 'swapplace', name: 'SWAPPED', say: 'he swaps two things places',
+    apply(p, rng, scene, extras, all) {
+      const other = all.find((q) => q !== p && !q.touched && q.visible && Math.abs(q.x - p.x) > 150);
+      if (!other) { p.x = clamp(p.x + 52, 36, 564); return [at(p)]; }
+      const x = p.x, y = p.y; p.x = other.x; p.y = other.y; other.x = x; other.y = y;
+      return [at(p), at(other)];
+    } },
+];
+
+function at(p) { return { x: p.x, y: p.y }; }
+function clamp(v, lo, hi) { return Math.max(lo, Math.min(hi, v)); }
+
+function farColour(current, palette, rng) {
+  const options = palette.filter((c) => c !== current);
+  return options[Math.floor(rng() * options.length)];
+}
+
+// Deterministic RNG so a seed always deals the same round.
+export function makeRng(seed) {
+  let a = (seed >>> 0) || 1;
+  return function rng() {
     a |= 0; a = (a + 0x6d2b79f5) | 0;
     let t = Math.imul(a ^ (a >>> 15), 1 | a);
     t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
     return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
   };
 }
-export const pick = (rng, arr) => arr[Math.floor(rng() * arr.length)];
-export const irange = (rng, lo, hi) => lo + Math.floor(rng() * (hi - lo + 1));
 
-// Object factory: defaults every trick can rely on.
-function ob(type, x, y, s, c, extra = {}) {
-  return Object.assign({
-    type, x, y, s, c, c2: (c + 5) % COLORS.length, pat: 0, n: 0, letter: 'A',
-    rot: 0, flip: 1, lit: false, open: false, count: 3, dir: 1, shadow: true,
-    thick: false, hat: 0, hands: 0, gone: false, dup: false,
-  }, extra);
+export function shuffled(list, rng) {
+  const out = [...list];
+  for (let i = out.length - 1; i > 0; i--) {
+    const j = Math.floor(rng() * (i + 1));
+    [out[i], out[j]] = [out[j], out[i]];
+  }
+  return out;
 }
-
-// Scene builders place ~30 objects in three depth rows inside a 596x464 panel.
-// Back row: buildings/landmarks. Mid row: stalls, trees, vehicles. Front row:
-// crates, pots, people, animals. Seeded jitter makes every seed a new print.
-function row(rng, types, y, s, xs, opts = {}) {
-  return xs.map((x, i) => {
-    const t = types[i % types.length];
-    const o = ob(t, x + irange(rng, -8, 8), y + irange(rng, -4, 4),
-      s * (0.9 + rng() * 0.25), irange(rng, 0, 8), opts);
-    o.pat = irange(rng, 0, 3);
-    o.n = irange(rng, 2, 9);
-    o.letter = 'ABCDEFGHJKLMNPRSTW'[irange(rng, 0, 17)];
-    o.lit = rng() < 0.4;
-    o.count = irange(rng, 2, 5);
-    o.hat = irange(rng, 0, 3);
-    o.hands = irange(rng, 0, 11);
-    return o;
-  });
-}
-
-const BACK = [70, 180, 295, 410, 525];
-const MID = [55, 166, 245, 350, 450, 545];
-const FRONT = [45, 125, 210, 300, 390, 475, 555];
-
-export const SCENES = [
-  { name: 'Morning Market', sub: 'stalls open, awnings up', sky: ['#8fd4ff', '#e8f7ff'], ground: '#f2c879', band: '#e0a458',
-    build: (r) => [...row(r, ['house', 'house', 'clock', 'house', 'house'], 166, 1.15, BACK),
-      ...row(r, ['stall', 'tree', 'stall', 'umbrella', 'stall', 'lamp'], 290, 1.0, MID),
-      ...row(r, ['crate', 'pot', 'person', 'barrel', 'cat', 'crate', 'person'], 420, 0.95, FRONT)] },
-  { name: 'Station Platform', sub: 'the 9:10 is boarding', sky: ['#a5dcff', '#f2fbff'], ground: '#cfd6de', band: '#9fb2c4',
-    build: (r) => [...row(r, ['house', 'clock', 'house', 'sign', 'house'], 164, 1.1, BACK),
-      ...row(r, ['train', 'lamp', 'bench', 'sign', 'train', 'flag'], 294, 1.05, MID),
-      ...row(r, ['crate', 'person', 'bicycle', 'person', 'barrel', 'cat', 'pot'], 422, 0.95, FRONT)] },
-  { name: 'Park Picnic', sub: 'kites over the lawn', sky: ['#7fd0ff', '#e6f9e8'], ground: '#8fd96a', band: '#63b84a',
-    build: (r) => [...row(r, ['tree', 'pine', 'tree', 'fountain', 'pine'], 170, 1.2, BACK),
-      ...row(r, ['umbrella', 'bench', 'kite', 'tree', 'balloon', 'bench'], 294, 1.0, MID),
-      ...row(r, ['pot', 'cat', 'person', 'bird', 'crate', 'person', 'balloon'], 422, 0.95, FRONT)] },
-  { name: 'Workshop Yard', sub: 'tools out, kettle on', sky: ['#ffd9a0', '#fff3df'], ground: '#e8b07d', band: '#c98a52',
-    build: (r) => [...row(r, ['house', 'windmill', 'house', 'house', 'sign'], 166, 1.1, BACK),
-      ...row(r, ['stall', 'barrel', 'bicycle', 'tree', 'crate', 'lamp'], 292, 1.0, MID),
-      ...row(r, ['barrel', 'person', 'cat', 'crate', 'pot', 'person', 'barrel'], 422, 0.95, FRONT)] },
-  { name: 'Food-Stall Row', sub: 'lunch rush, noon sun', sky: ['#8fd4ff', '#fff7e0'], ground: '#f6cf8f', band: '#e2a75e',
-    build: (r) => [...row(r, ['house', 'sign', 'house', 'clock', 'house'], 166, 1.1, BACK),
-      ...row(r, ['stall', 'stall', 'umbrella', 'stall', 'tree', 'stall'], 292, 1.02, MID),
-      ...row(r, ['person', 'crate', 'cat', 'person', 'pot', 'barrel', 'person'], 422, 0.95, FRONT)] },
-  { name: 'Daytime Dock', sub: 'boats in, flags up', sky: ['#79cfff', '#e3f6ff'], ground: '#7fd4e8', band: '#c99a5b',
-    build: (r) => [...row(r, ['boat', 'house', 'boat', 'flag', 'boat'], 182, 1.15, BACK),
-      ...row(r, ['crate', 'lamp', 'barrel', 'stall', 'flag', 'crate'], 308, 1.0, MID),
-      ...row(r, ['barrel', 'cat', 'person', 'crate', 'bird', 'person', 'pot'], 424, 0.95, FRONT)] },
-  { name: 'Schoolyard', sub: 'recess, chalk and bells', sky: ['#9adfff', '#eefbf0'], ground: '#a8dd7a', band: '#7dbf57',
-    build: (r) => [...row(r, ['house', 'clock', 'house', 'flag', 'house'], 166, 1.12, BACK),
-      ...row(r, ['tree', 'bench', 'sign', 'tree', 'balloon', 'lamp'], 292, 1.0, MID),
-      ...row(r, ['person', 'bicycle', 'cat', 'person', 'pot', 'bird', 'person'], 422, 0.95, FRONT)] },
-  { name: 'Farm Gate', sub: 'harvest morning', sky: ['#ffe29a', '#fff8e1'], ground: '#b7dd72', band: '#8fbf4e',
-    build: (r) => [...row(r, ['windmill', 'house', 'pine', 'house', 'tree'], 168, 1.15, BACK),
-      ...row(r, ['tent', 'crate', 'tree', 'stall', 'barrel', 'flag'], 294, 1.0, MID),
-      ...row(r, ['crate', 'cat', 'person', 'pot', 'barrel', 'bird', 'crate'], 422, 0.95, FRONT)] },
-  { name: 'Bakery Street', sub: 'first loaves out', sky: ['#ffb98a', '#fff1e2'], ground: '#efc08a', band: '#d69a5c',
-    build: (r) => [...row(r, ['house', 'house', 'sign', 'house', 'clock'], 166, 1.12, BACK),
-      ...row(r, ['stall', 'lamp', 'tree', 'stall', 'bicycle', 'umbrella'], 292, 1.0, MID),
-      ...row(r, ['pot', 'person', 'crate', 'cat', 'person', 'barrel', 'pot'], 422, 0.95, FRONT)] },
-  { name: 'Garden Fair', sub: 'prize roses, bright bunting', sky: ['#8fe3ff', '#f0fff2'], ground: '#93dc74', band: '#69bd4f',
-    build: (r) => [...row(r, ['tent', 'fountain', 'tent', 'tree', 'tent'], 172, 1.12, BACK),
-      ...row(r, ['stall', 'balloon', 'umbrella', 'stall', 'kite', 'tree'], 294, 1.0, MID),
-      ...row(r, ['pot', 'person', 'bird', 'pot', 'cat', 'person', 'pot'], 422, 0.95, FRONT)] },
-  { name: 'Bus Depot', sub: 'routes on the board', sky: ['#a8d8ff', '#f4faff'], ground: '#d8dde2', band: '#a9b6c2',
-    build: (r) => [...row(r, ['house', 'sign', 'clock', 'house', 'house'], 166, 1.1, BACK),
-      ...row(r, ['bus', 'lamp', 'bench', 'bus', 'sign', 'tree'], 296, 1.05, MID),
-      ...row(r, ['person', 'crate', 'bicycle', 'cat', 'person', 'barrel', 'person'], 422, 0.95, FRONT)] },
-  { name: 'Rooftop Garden', sub: 'the forger\u2019s last print', sky: ['#ffc98a', '#fff6e8'], ground: '#e9c493', band: '#cfa06a',
-    build: (r) => [...row(r, ['house', 'clock', 'house', 'windmill', 'house'], 166, 1.12, BACK),
-      ...row(r, ['tent', 'tree', 'umbrella', 'stall', 'kite', 'flag'], 294, 1.0, MID),
-      ...row(r, ['pot', 'cat', 'person', 'balloon', 'pot', 'bird', 'person'], 422, 0.95, FRONT)] },
-];
-
-export const DIFFS = [
-  { name: 'Casual', diffs: -2, time: 1.35, score: 1 },
-  { name: 'Standard', diffs: 0, time: 1.0, score: 1.5 },
-  { name: 'Master', diffs: 2, time: 0.75, score: 2.5 },
-];
-
-// The 20 forger tricks. `ok` = object types the trick can bend; `apply` mutates
-// a copy for the right-hand print; `say` writes the intent in words.
-const ANY = null;
-export const TRICKS = [
-  { id: 'recolor', name: 'Recolor', ok: ANY, apply: (o) => { o.c = (o.c + 3) % 9; },
-    say: (n) => `he recolored the ${n}` },
-  { id: 'move', name: 'Shift', ok: ANY, apply: (o) => { o.x += 26; o.y -= 6; },
-    say: (n) => `he shifted the ${n}` },
-  { id: 'remove', name: 'Vanish', ok: ANY, apply: (o) => { o.gone = true; },
-    say: (n) => `he made the ${n} vanish` },
-  { id: 'add', name: 'Twin', ok: ANY, apply: (o) => { o.dup = true; },
-    say: (n) => `he printed a twin of the ${n}` },
-  { id: 'rotate', name: 'Tilt', ok: ANY, apply: (o) => { o.rot = 0.42; },
-    say: (n) => `he tilted the ${n}` },
-  { id: 'pattern', name: 'Pattern swap', ok: ['stall', 'umbrella', 'tent', 'balloon', 'house', 'kite'],
-    apply: (o) => { o.pat = (o.pat + 1) % 4; }, say: (n) => `he swapped the pattern on the ${n}` },
-  { id: 'number', name: 'Number change', ok: ['sign', 'house', 'train', 'bus', 'stall', 'clock'],
-    apply: (o) => { o.n = (o.n % 9) + 1; }, say: (n) => `he changed the number on the ${n}` },
-  { id: 'resize', name: 'Grow', ok: ANY, apply: (o) => { o.s *= 1.38; },
-    say: (n) => `he grew the ${n}` },
-  { id: 'flip', name: 'Mirror', ok: ['boat', 'bus', 'train', 'cat', 'bird', 'bicycle', 'person', 'flag'],
-    apply: (o) => { o.flip = -o.flip; }, say: (n) => `he mirrored the ${n}` },
-  { id: 'stripes', name: 'Extra stripe', ok: ['stall', 'umbrella', 'tent', 'balloon'],
-    apply: (o) => { o.count += 2; }, say: (n) => `he added stripes to the ${n}` },
-  { id: 'lit', name: 'Window light', ok: ['house', 'train', 'bus', 'stall'],
-    apply: (o) => { o.lit = !o.lit; }, say: (n) => `he ${'flipped a window light'} in the ${n}` },
-  { id: 'flagdir', name: 'Turn around', ok: ['flag', 'kite', 'boat', 'bird'],
-    apply: (o) => { o.dir = -o.dir; }, say: (n) => `he turned the ${n} around` },
-  { id: 'letter', name: 'Letter change', ok: ['sign', 'stall', 'house', 'bus'],
-    apply: (o) => { o.letter = o.letter === 'K' ? 'R' : 'K'; },
-    say: (n) => `he changed a letter on the ${n}` },
-  { id: 'door', name: 'Door ajar', ok: ['house', 'stall', 'bus', 'train'],
-    apply: (o) => { o.open = !o.open; }, say: (n) => `he left the ${n} door ajar` },
-  { id: 'hat', name: 'Hat swap', ok: ['person'],
-    apply: (o) => { o.hat = (o.hat + 1) % 4; }, say: (n) => `he swapped the hat on the ${n}` },
-  { id: 'count', name: 'One more', ok: ['balloon', 'pot', 'bird', 'crate', 'barrel'],
-    apply: (o) => { o.count += 1; }, say: (n) => `he added one more to the ${n}` },
-  { id: 'hands', name: 'Clock hands', ok: ['clock'],
-    apply: (o) => { o.hands = (o.hands + 5) % 12; }, say: (n) => `he moved the hands of the ${n}` },
-  { id: 'swapcolors', name: 'Color swap', ok: ['house', 'stall', 'umbrella', 'tent', 'bus', 'train', 'boat'],
-    apply: (o) => { const t = o.c; o.c = o.c2; o.c2 = t; },
-    say: (n) => `he swapped two colors on the ${n}` },
-  { id: 'shadow', name: 'Stolen shadow', ok: ANY, apply: (o) => { o.shadow = false; },
-    say: (n) => `he stole the shadow of the ${n}` },
-  { id: 'outline', name: 'Heavy ink', ok: ANY, apply: (o) => { o.thick = true; },
-    say: (n) => `he inked the ${n} thicker` },
-];
-
-export const TYPE_NAMES = {
-  house: 'house', stall: 'market stall', sign: 'sign', tree: 'tree', pine: 'pine',
-  lamp: 'lamp post', crate: 'crate stack', barrel: 'barrel', balloon: 'balloons',
-  clock: 'clock tower', flag: 'flag', boat: 'boat', train: 'train car', bench: 'bench',
-  umbrella: 'umbrella', kite: 'kite', cat: 'cat', bird: 'birds', pot: 'flower pots',
-  bicycle: 'bicycle', fountain: 'fountain', windmill: 'windmill', tent: 'tent',
-  bus: 'bus', person: 'passer-by',
-};
-export const objName = (o) => `${colorName(o.c)} ${TYPE_NAMES[o.type] || o.type}`;

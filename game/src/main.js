@@ -1,504 +1,781 @@
-// TWINPRINT — the forger is still in the room: he altered the second print.
-// Spot-the-difference where every difference is a named trick by a named enemy:
-// the NEXT/THEN strip writes his chain in words, the counter and his escape
-// timer never leave the screen, and 12 scenes x 20 tricks x 3 difficulties
-// make 720 round combinations. Canvas, offline, keyboard + mouse.
-import { SCENES, TRICKS, DIFFS, mulberry, pick, irange, objName } from './data.js';
-import { drawObject, drawBackdrop } from './paint.js';
+// TWINPRINT — spot the difference where the forger is still in the room.
+// He changed the second picture; the NEXT / THEN strip writes his intent
+// chain in words, and the counter says how many of his changes remain.
+// 12 daylight scenes x 20 tricks x 3 difficulties = 720 rounds, dealt
+// deterministically from a seed. First screen is already the game.
 
-const W = 1280, H = 800;
-const PANEL = { y: 72, w: 596, h: 464, lx: 24, rx: 660 };
-const INK = '#26324a', PAPER = '#fff8ea', RED = '#d92b2b', GREEN = '#1e9e57', AMBER = '#f5b301';
+import { COUNT_LINE, DIFFICULTIES, SCENES, TRICKS, makeRng, shuffled } from './data.js';
+import { PANEL_H, PANEL_W, paintProp, paintScene, shade } from './paint.js';
+
+const W = 1280;
+const H = 800;
+const PANEL_Y = 118;
+const LEFT_X = 24;
+const RIGHT_X = 656;
+const INK = '#22303c';
+const TEAL = '#0b5563';
+const CORAL = '#ff5d47';
+const CREAM = '#fff3d6';
+
+const params = new URLSearchParams(location.search);
+const SHOT = params.get('shot');
+const BASE_SEED = Number(params.get('seed') || 1) || 1;
+const AUTOTEST = params.has('autotest');
+
 const canvas = document.getElementById('game');
-const g = canvas.getContext('2d');
-canvas.width = W; canvas.height = H;
+const ctx = canvas.getContext('2d');
+const statusEl = document.getElementById('status');
 
-const FOOTER = '720 ROUND COMBINATIONS  ·  12 SCENES  ·  20 FORGER TRICKS  ·  3 DIFFICULTIES  ·  7–12 MARKS A PRINT';
-const MECH = 'the forger is still in the room — he altered the second print';
-
-const S = {
-  screen: 'title', seed: 1, diff: 1, sceneIdx: 0, score: 0, ledger: [],
-  round: null, msg: '', msgUntil: 0, wrongMark: null, hintRing: null,
-  bonus: { time: 0, double: false, hint: false }, buttons: [], lastTs: 0,
-  cleared: new Set(), totalWrong: 0, totalHints: 0, audio: null,
+const state = {
+  screen: 'play',
+  difficulty: 1,
+  round: 0,
+  original: [],
+  forged: [],
+  diffs: [],
+  mistakes: 0,
+  hints: 0,
+  score: 0,
+  timeLeft: 0,
+  elapsed: 0,
+  roundState: 'playing', // playing | cleared | escaped
+  ledger: [],
+  recorded: false,
+  flashes: [],
+  hintIndex: -1,
+  hintUntil: 0,
+  cursor: { x: 300, y: 300 },
+  buttons: [],
+  lastTime: performance.now(),
+  message: '',
 };
 
+window.addEventListener('error', (event) => {
+  statusEl.textContent = `ERROR ${event.message}`;
+  document.title = `TWINPRINT ERROR ${event.message}`;
+});
+
 // ---------- round generation ----------
-function genRound(seed, sceneIdx, diffIdx, forceDiffs = 0) {
-  const scene = SCENES[sceneIdx];
-  const rng = mulberry(seed * 100003 + sceneIdx * 7717 + diffIdx * 131);
-  const objects = scene.build(rng);
-  const want = forceDiffs || Math.max(5, Math.min(12,
-    7 + Math.floor(sceneIdx / 2) + DIFFS[diffIdx].diffs));
-  const order = objects.map((_, i) => i).sort(() => rng() - 0.5);
-  const trickOrder = [...TRICKS].sort(() => rng() - 0.5);
-  const usedTricks = new Set();
-  const diffs = [];
-  for (const oi of order) {
-    if (diffs.length >= want) break;
-    const o = objects[oi];
-    const applicable = trickOrder.filter((t) => !t.ok || t.ok.includes(o.type));
-    const trick = applicable.find((t) => !usedTricks.has(t.id)) || applicable[0];
-    if (!trick) continue;
-    usedTricks.add(trick.id);
-    diffs.push({ oi, trick, name: objName(o), found: false,
-      x: o.x + (trick.id === 'add' ? 26 : 0), y: o.y - 42 * o.s });
+
+function dealRound(roundIndex) {
+  const scene = SCENES[roundIndex % SCENES.length];
+  const diff = DIFFICULTIES[state.difficulty];
+  const rng = makeRng(BASE_SEED * 100003 + roundIndex * 977 + state.difficulty * 131);
+  const types = shuffled(
+    Array.from({ length: 24 }, (_, i) => scene.props[i % scene.props.length]), rng);
+  const rows = [
+    { y: 168, s: 0.78 }, { y: 258, s: 0.92 }, { y: 356, s: 1.04 }, { y: 452, s: 1.16 },
+  ];
+  const props = [];
+  let n = 0;
+  for (const row of rows) {
+    for (let col = 0; col < 6; col++) {
+      const color = scene.palette[Math.floor(rng() * scene.palette.length)];
+      let color2 = scene.palette[Math.floor(rng() * scene.palette.length)];
+      if (color2 === color) color2 = scene.palette[(scene.palette.indexOf(color) + 2) % scene.palette.length];
+      props.push({
+        type: types[n],
+        x: 58 + col * 97 + (rng() * 30 - 15),
+        y: row.y + (rng() * 22 - 11),
+        s: row.s * (0.92 + rng() * 0.16),
+        color, color2,
+        num: Math.floor(rng() * 10),
+        pattern: Math.floor(rng() * 3),
+        bands: Math.floor(rng() * 3),
+        cap: Math.floor(rng() * 3),
+        emblem: Math.floor(rng() * 4),
+        open: rng() < 0.5,
+        flip: false, rot: 0, visible: true, alpha: 1, sprout: false, touched: false,
+      });
+      n++;
+    }
   }
-  const altered = objects.map((o) => Object.assign({}, o));
-  for (const d of diffs) d.trick.apply(altered[d.oi]);
-  const time = Math.round((150 - sceneIdx * 5) * DIFFS[diffIdx].time) + S.bonus.time;
-  return { scene, objects, altered, diffs, timeLeft: time, timeMax: time,
-    wrong: 0, hints: 0, startedAt: 0, elapsed: 0, freeze: 0, done: false };
+  const forged = props.map((p) => ({ ...p }));
+  // Pick well-spread props for the forger to touch, one distinct trick each.
+  const order = shuffled(props.map((_, i) => i), rng);
+  const chosen = [];
+  for (const i of order) {
+    if (chosen.length >= diff.diffs) break;
+    if (chosen.every((j) => Math.hypot(props[i].x - props[j].x, props[i].y - props[j].y) > 108)) {
+      chosen.push(i);
+    }
+  }
+  for (const i of order) {
+    if (chosen.length >= diff.diffs) break;
+    if (!chosen.includes(i)) chosen.push(i);
+  }
+  const tricks = shuffled(TRICKS, rng).slice(0, chosen.length);
+  // Apply the place-swap last so its partner is never another changed prop.
+  const jobs = chosen.map((propIndex, k) => ({ propIndex, trick: tricks[k] }));
+  jobs.sort((a, b) => (a.trick.id === 'swapplace' ? 1 : 0) - (b.trick.id === 'swapplace' ? 1 : 0));
+  for (const job of jobs) forged[job.propIndex].touched = true;
+  const extras = [];
+  state.diffs = jobs.map((job) => {
+    const targets = job.trick.apply(forged[job.propIndex], rng, scene, extras, forged);
+    return { trick: job.trick, targets, found: false, type: props[job.propIndex].type };
+  });
+  state.original = props;
+  state.forged = [...forged, ...extras];
+  state.mistakes = 0;
+  state.elapsed = 0;
+  state.timeLeft = diff.seconds;
+  state.roundState = 'playing';
+  state.recorded = false;
+  state.flashes = [];
+  state.hintIndex = -1;
+  state.message = '';
 }
 
-function startCampaign(seed, diffIdx) {
-  S.seed = seed; S.diff = diffIdx; S.sceneIdx = 0; S.score = 0;
-  S.ledger = []; S.cleared = new Set(); S.totalWrong = 0; S.totalHints = 0;
-  S.bonus = { time: 0, double: false, hint: false };
-  startScene();
-}
-function startScene() {
-  S.round = genRound(S.seed, S.sceneIdx, S.diff);
-  S.screen = 'play';
-  setMsg(`Scene ${S.sceneIdx + 1}: ${S.round.scene.name} — ${S.round.scene.sub}. Find ${S.round.diffs.length} marks.`);
-}
-function setMsg(m) { S.msg = m; S.msgUntil = performance.now() + 4200; }
-
-function finishScene(clearedAll) {
-  const r = S.round;
-  const found = r.diffs.filter((d) => d.found).length;
-  const bonus = clearedAll ? Math.round(r.timeLeft) * 5 : 0;
-  S.score += bonus;
-  if (clearedAll) S.cleared.add(S.sceneIdx);
-  S.ledger.push({ scene: r.scene.name, found, total: r.diffs.length,
-    time: Math.round(r.elapsed), wrong: r.wrong, hints: r.hints,
-    score: r.sceneScore + bonus, cleared: clearedAll });
-  S.totalWrong += r.wrong; S.totalHints += r.hints;
-  S.bonus = { time: 0, double: false, hint: false };
-  S.screen = S.sceneIdx >= 11 ? 'end' : 'choice';
-  S.lastBonus = bonus; S.lastCleared = clearedAll;
+function foundCount() {
+  return state.diffs.filter((d) => d.found).length;
 }
 
-// ---------- actions ----------
-function clickPanel(px, py) {
-  const r = S.round;
-  if (!r || r.done) return 'none';
-  let best = null, bestD = 48;
-  for (const d of r.diffs) {
-    if (d.found) continue;
-    const dist = Math.hypot(d.x - px, d.y - py);
-    if (dist < bestD) { bestD = dist; best = d; }
+function startCampaign() {
+  state.round = 0;
+  state.score = 0;
+  state.hints = 0;
+  state.ledger = [];
+  state.screen = 'play';
+  dealRound(0);
+}
+
+function recordRound() {
+  if (state.recorded) return;
+  state.recorded = true;
+  state.ledger.push({
+    scene: SCENES[state.round % SCENES.length].name,
+    found: foundCount(),
+    total: state.diffs.length,
+    time: Math.round(state.elapsed),
+    mistakes: state.mistakes,
+    score: state.roundScore || 0,
+  });
+}
+
+function advance() {
+  recordRound();
+  if (state.round >= SCENES.length - 1) {
+    state.screen = 'end';
+    return;
   }
-  if (best) {
-    best.found = true;
-    const pts = Math.round(100 * DIFFS[S.diff].score * (S.bonus.double ? 2 : 1));
-    S.score += pts; r.sceneScore = (r.sceneScore || 0) + pts;
-    r.timeLeft = Math.min(r.timeMax, r.timeLeft + 4);
-    setMsg(`Caught: ${best.trick.say(best.name)}  (+${pts} pts, +4s)`);
-    beep(880, 0.09); beep(1320, 0.12, 0.07);
-    if (r.diffs.every((d) => d.found)) { r.done = true; finishScene(true); }
-    return 'found';
-  }
-  r.wrong++; S.score = Math.max(0, S.score - 25);
-  r.timeLeft = Math.max(0, r.timeLeft - 3);
-  S.wrongMark = { x: px, y: py, until: performance.now() + 600 };
-  setMsg('No mark there — the forger grins. (−25 pts, −3s)');
-  beep(180, 0.14);
-  return 'wrong';
+  state.round++;
+  state.roundScore = 0;
+  dealRound(state.round);
 }
-function useHint() {
-  const r = S.round;
-  const left = r.diffs.filter((d) => !d.found);
-  if (!left.length) return;
-  if (S.bonus.hint) { S.bonus.hint = false; }
-  else if (S.score >= 150) { S.score -= 150; }
-  else { setMsg('Hint costs 150 pts — not enough yet.'); return; }
-  r.hints++;
-  const d = left[Math.floor(Math.random() * left.length)];
-  S.hintRing = { x: d.x, y: d.y, until: performance.now() + 2600 };
-  setMsg('Magnifier: one mark hides inside the amber ring.');
-  beep(660, 0.1);
+
+function grade() {
+  const found = state.ledger.reduce((a, r) => a + r.found, 0);
+  const total = state.ledger.reduce((a, r) => a + r.total, 0) || 1;
+  const mistakes = state.ledger.reduce((a, r) => a + r.mistakes, 0);
+  const completion = found / total;
+  if (completion >= 1 && mistakes <= 8) return 'S';
+  if (completion >= 0.92) return 'A';
+  if (completion >= 0.78) return 'B';
+  if (completion >= 0.58) return 'C';
+  return 'D';
 }
-function useFreeze() {
-  const r = S.round;
-  if (S.score < 100) { setMsg('Freeze costs 100 pts — not enough yet.'); return; }
-  S.score -= 100; r.freeze = 10;
-  setMsg('Timer frozen 10s — the forger holds his breath.');
-  beep(440, 0.12);
-}
-function beep(freq, dur, delay = 0) {
+
+// ---------- play ----------
+
+let audio = null;
+function beep(freq, dur = 0.09, type = 'sine') {
   try {
-    S.audio = S.audio || new (window.AudioContext || window.webkitAudioContext)();
-    const t = S.audio.currentTime + delay;
-    const osc = S.audio.createOscillator(), gain = S.audio.createGain();
-    osc.frequency.value = freq; osc.type = 'triangle';
-    gain.gain.setValueAtTime(0.08, t);
-    gain.gain.exponentialRampToValueAtTime(0.001, t + dur);
-    osc.connect(gain).connect(S.audio.destination);
-    osc.start(t); osc.stop(t + dur + 0.02);
-  } catch (e) { /* silent is fine */ }
+    audio = audio || new (window.AudioContext || window.webkitAudioContext)();
+    const osc = audio.createOscillator();
+    const gain = audio.createGain();
+    osc.type = type;
+    osc.frequency.value = freq;
+    gain.gain.setValueAtTime(0.12, audio.currentTime);
+    gain.gain.exponentialRampToValueAtTime(0.001, audio.currentTime + dur);
+    osc.connect(gain).connect(audio.destination);
+    osc.start();
+    osc.stop(audio.currentTime + dur);
+  } catch { /* sound is decoration; silence is fine */ }
+}
+
+function clickPanel(localX, localY, side) {
+  if (state.screen !== 'play' || state.roundState !== 'playing') return;
+  const hit = state.diffs.find((d) => !d.found &&
+    d.targets.some((t) => Math.hypot(t.x - localX, t.y - localY) < 46));
+  if (hit) {
+    hit.found = true;
+    const gained = 100 + Math.round(state.timeLeft);
+    state.score += gained;
+    state.roundScore = (state.roundScore || 0) + gained;
+    beep(880);
+    setTimeout(() => beep(1320), 70);
+    if (foundCount() === state.diffs.length) {
+      state.roundState = 'cleared';
+      const bonus = Math.round(state.timeLeft) * 5;
+      state.score += bonus;
+      state.roundScore += bonus;
+      beep(660); setTimeout(() => beep(990), 110); setTimeout(() => beep(1480), 220);
+    }
+  } else {
+    state.mistakes++;
+    state.score = Math.max(0, state.score - 25);
+    state.timeLeft = Math.max(0, state.timeLeft - 3);
+    state.flashes.push({ x: localX, y: localY, side, until: performance.now() + 650 });
+    beep(180, 0.14, 'square');
+    if (state.timeLeft <= 0) escape();
+  }
+  updateStatus();
+}
+
+function escape() {
+  if (state.roundState !== 'playing') return;
+  state.roundState = 'escaped';
+  beep(320, 0.25, 'triangle');
+  updateStatus();
+}
+
+function useHint() {
+  if (state.screen !== 'play' || state.roundState !== 'playing') return;
+  const idx = state.diffs.findIndex((d) => !d.found);
+  if (idx < 0) return;
+  state.hintIndex = idx;
+  state.hintUntil = performance.now() + 1400;
+  state.hints++;
+  state.score = Math.max(0, state.score - 50);
+  beep(1180, 0.07);
+}
+
+function updateStatus() {
+  const remain = state.diffs.length - foundCount();
+  statusEl.textContent =
+    `${SCENES[state.round % SCENES.length].name}: ${foundCount()} of ${state.diffs.length} found, ${remain} remain, score ${state.score}`;
 }
 
 // ---------- drawing helpers ----------
-function rr(x, y, w, h, r) { g.beginPath(); g.roundRect(x, y, w, h, r); }
-function txt(s, x, y, size, color = INK, align = 'left', weight = 800) {
-  g.fillStyle = color; g.font = `${weight} ${size}px system-ui, sans-serif`;
-  g.textAlign = align; g.textBaseline = 'middle'; g.fillText(s, x, y);
+
+function rr(x, y, w, h, r) {
+  ctx.beginPath();
+  ctx.moveTo(x + r, y);
+  ctx.arcTo(x + w, y, x + w, y + h, r);
+  ctx.arcTo(x + w, y + h, x, y + h, r);
+  ctx.arcTo(x, y + h, x, y, r);
+  ctx.arcTo(x, y, x + w, y, r);
+  ctx.closePath();
 }
-function banner() {
-  g.fillStyle = INK; g.fillRect(0, 0, W, 60);
-  txt('TWINPRINT', 24, 31, 34, '#ffd93b', 'left', 900);
-  txt(MECH, 246, 32, 18, '#ffffff');
-  if (S.screen !== 'title') {
-    txt(`SCENE ${Math.min(12, S.sceneIdx + 1)}/12`, 872, 31, 20, '#9fd8ff', 'center');
-    txt(`SCORE ${S.score.toLocaleString()}`, 1032, 31, 20, '#ffd93b', 'center');
-    const r = S.round;
-    if (r && S.screen === 'play') {
-      const frac = Math.max(0, r.timeLeft / r.timeMax);
-      g.fillStyle = '#3a4a6b'; rr(1128, 16, 128, 28, 8); g.fill();
-      g.fillStyle = r.freeze > 0 ? '#4db8e8' : frac < 0.25 ? RED : GREEN;
-      if (frac > 0) { rr(1128, 16, Math.max(14, 128 * frac), 28, 8); g.fill(); }
-      txt(`${Math.ceil(r.timeLeft)}s`, 1192, 31, 19, '#ffffff', 'center', 900);
+
+function text(str, x, y, size, colour, align = 'left', weight = 900) {
+  ctx.fillStyle = colour;
+  ctx.font = `${weight} ${size}px system-ui, "Segoe UI", sans-serif`;
+  ctx.textAlign = align;
+  ctx.textBaseline = 'middle';
+  ctx.fillText(str, x, y);
+}
+
+function button(x, y, w, h, label, action, fill = CORAL, colour = '#ffffff', size = 19) {
+  rr(x, y, w, h, 12);
+  ctx.fillStyle = fill;
+  ctx.fill();
+  ctx.strokeStyle = INK;
+  ctx.lineWidth = 3;
+  ctx.stroke();
+  text(label, x + w / 2, y + h / 2 + 1, size, colour, 'center');
+  state.buttons.push({ x, y, w, h, action });
+}
+
+function footer() {
+  ctx.fillStyle = TEAL;
+  ctx.fillRect(0, H - 52, W, 52);
+  text(`${COUNT_LINE} · 12-ROUND CAMPAIGN · GRADE AT THE END`,
+    W / 2, H - 26, 21, '#ffffff', 'center');
+}
+
+function header() {
+  ctx.fillStyle = TEAL;
+  ctx.fillRect(0, 0, W, 58);
+  text('TWINPRINT', 24, 30, 34, '#ffd60a');
+  text('the forger is still in the room', 238, 32, 19, '#cdeef2', 'left', 700);
+  if (state.screen === 'play') {
+    button(646, 10, 118, 38, 'ATLAS [A]', () => { state.screen = 'atlas'; }, '#118ab2');
+    button(774, 10, 128, 38, 'CODEX [C]', () => { state.screen = 'codex'; }, '#118ab2');
+    button(912, 10, 118, 38, 'HINT [H]', useHint, '#ffb703', INK);
+  } else {
+    button(912, 10, 118, 38, 'BACK [Esc]', () => { state.screen = state.ledger.length >= 12 ? 'end' : 'play'; }, '#ffb703', INK);
+  }
+  text(`SCORE ${state.score}`, 1256, 30, 26, '#ffffff', 'right');
+}
+
+// ---------- play screen ----------
+
+function drawPanel(x, props, label, side) {
+  const scene = SCENES[state.round % SCENES.length];
+  ctx.save();
+  rr(x, PANEL_Y, PANEL_W, PANEL_H, 18);
+  ctx.clip();
+  ctx.translate(x, PANEL_Y);
+  paintScene(ctx, scene, state.round, props);
+  const now = performance.now();
+  for (const diff of state.diffs) {
+    for (const t of diff.targets) {
+      if (diff.found) {
+        ctx.strokeStyle = '#06d6a0';
+        ctx.lineWidth = 6;
+        ctx.beginPath(); ctx.arc(t.x, t.y, 40, 0, Math.PI * 2); ctx.stroke();
+        ctx.strokeStyle = '#ffffff';
+        ctx.lineWidth = 2.5;
+        ctx.beginPath(); ctx.arc(t.x, t.y, 46, 0, Math.PI * 2); ctx.stroke();
+        ctx.fillStyle = '#06d6a0';
+        ctx.beginPath(); ctx.arc(t.x + 34, t.y - 34, 14, 0, Math.PI * 2); ctx.fill();
+        text('✓', t.x + 34, t.y - 33, 18, '#ffffff', 'center');
+      } else if (state.roundState === 'escaped') {
+        ctx.strokeStyle = CORAL;
+        ctx.lineWidth = 5;
+        ctx.setLineDash([10, 8]);
+        ctx.beginPath(); ctx.arc(t.x, t.y, 40, 0, Math.PI * 2); ctx.stroke();
+        ctx.setLineDash([]);
+      }
     }
   }
-}
-function footer() {
-  g.fillStyle = INK; g.fillRect(0, H - 44, W, 44);
-  txt(FOOTER, W / 2, H - 21, 19, '#ffd93b', 'center', 900);
-}
-function button(id, x, y, w, h, label, sub, fill = '#ffffff', fg = INK) {
-  g.fillStyle = fill; rr(x, y, w, h, 12); g.fill();
-  g.strokeStyle = INK; g.lineWidth = 3; g.stroke();
-  txt(label, x + w / 2, y + (sub ? h / 2 - 11 : h / 2), 21, fg, 'center', 900);
-  if (sub) txt(sub, x + w / 2, y + h / 2 + 15, 16, fg === '#ffffff' ? '#ffe9a8' : '#5b6b87', 'center', 700);
-  S.buttons.push({ id, x, y, w, h });
-}
-function drawPanel(x, objects, label, labelColor, seed) {
-  g.save();
-  rr(x, PANEL.y, PANEL.w, PANEL.h, 14); g.clip();
-  g.translate(x, PANEL.y);
-  drawBackdrop(g, S.round.scene, PANEL.w, PANEL.h, seed);
-  for (const o of objects) drawObject(g, o);
-  g.restore();
-  g.strokeStyle = INK; g.lineWidth = 4; rr(x, PANEL.y, PANEL.w, PANEL.h, 14); g.stroke();
-  g.fillStyle = labelColor; rr(x + 14, PANEL.y + 12, label.length * 13 + 26, 34, 9); g.fill();
-  txt(label, x + 27, PANEL.y + 30, 19, '#ffffff', 'left', 900);
-}
-function markers(x) {
-  const r = S.round;
-  for (const d of r.diffs) {
-    if (!d.found) continue;
-    g.strokeStyle = GREEN; g.lineWidth = 5;
-    g.beginPath(); g.arc(x + d.x, PANEL.y + d.y, 30, 0, 7); g.stroke();
-    g.fillStyle = GREEN; g.beginPath(); g.arc(x + d.x + 24, PANEL.y + d.y - 24, 13, 0, 7); g.fill();
-    txt('✓', x + d.x + 24, PANEL.y + d.y - 23, 17, '#ffffff', 'center', 900);
+  if (state.hintIndex >= 0 && now < state.hintUntil) {
+    const diff = state.diffs[state.hintIndex];
+    if (diff && !diff.found) {
+      const pulse = 44 + Math.sin(now / 90) * 8;
+      ctx.strokeStyle = '#ffd60a';
+      ctx.lineWidth = 7;
+      for (const t of diff.targets) {
+        ctx.beginPath(); ctx.arc(t.x, t.y, pulse, 0, Math.PI * 2); ctx.stroke();
+      }
+    }
   }
-  if (S.hintRing && performance.now() < S.hintRing.until) {
-    g.strokeStyle = AMBER; g.lineWidth = 5; g.setLineDash([12, 9]);
-    g.beginPath(); g.arc(x + S.hintRing.x, PANEL.y + S.hintRing.y, 74, 0, 7); g.stroke();
-    g.setLineDash([]);
+  for (const flash of state.flashes) {
+    if (flash.side !== side || now > flash.until) continue;
+    ctx.strokeStyle = '#e63946';
+    ctx.lineWidth = 7;
+    ctx.beginPath();
+    ctx.moveTo(flash.x - 18, flash.y - 18); ctx.lineTo(flash.x + 18, flash.y + 18);
+    ctx.moveTo(flash.x + 18, flash.y - 18); ctx.lineTo(flash.x - 18, flash.y + 18);
+    ctx.stroke();
   }
-  if (S.wrongMark && performance.now() < S.wrongMark.until) {
-    const { x: wx, y: wy } = S.wrongMark;
-    g.strokeStyle = RED; g.lineWidth = 6;
-    g.beginPath();
-    g.moveTo(x + wx - 16, PANEL.y + wy - 16); g.lineTo(x + wx + 16, PANEL.y + wy + 16);
-    g.moveTo(x + wx + 16, PANEL.y + wy - 16); g.lineTo(x + wx - 16, PANEL.y + wy + 16);
-    g.stroke();
+  if (side === 'right' && state.roundState === 'playing') {
+    ctx.strokeStyle = 'rgba(34,48,60,0.65)';
+    ctx.lineWidth = 2.5;
+    ctx.beginPath();
+    ctx.arc(state.cursor.x, state.cursor.y, 20, 0, Math.PI * 2);
+    ctx.moveTo(state.cursor.x - 28, state.cursor.y); ctx.lineTo(state.cursor.x - 12, state.cursor.y);
+    ctx.moveTo(state.cursor.x + 12, state.cursor.y); ctx.lineTo(state.cursor.x + 28, state.cursor.y);
+    ctx.moveTo(state.cursor.x, state.cursor.y - 28); ctx.lineTo(state.cursor.x, state.cursor.y - 12);
+    ctx.moveTo(state.cursor.x, state.cursor.y + 12); ctx.lineTo(state.cursor.x, state.cursor.y + 28);
+    ctx.stroke();
   }
+  ctx.restore();
+  rr(x, PANEL_Y, PANEL_W, PANEL_H, 18);
+  ctx.strokeStyle = INK;
+  ctx.lineWidth = 5;
+  ctx.stroke();
+  rr(x + 14, PANEL_Y + 12, label === 'ORIGINAL' ? 148 : 176, 36, 10);
+  ctx.fillStyle = label === 'ORIGINAL' ? '#06d6a0' : CORAL;
+  ctx.fill();
+  ctx.strokeStyle = INK;
+  ctx.lineWidth = 3;
+  ctx.stroke();
+  text(label, x + 14 + (label === 'ORIGINAL' ? 74 : 88), PANEL_Y + 31, 20, '#ffffff', 'center');
 }
 
-// ---------- screens ----------
+function drawForgerBadge() {
+  const cx = W / 2;
+  const cy = PANEL_Y + PANEL_H / 2;
+  ctx.fillStyle = '#ffd60a';
+  ctx.strokeStyle = INK;
+  ctx.lineWidth = 4;
+  ctx.beginPath(); ctx.arc(cx, cy, 34, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+  // Face, mask, flat cap: he is watching you compare his work.
+  ctx.fillStyle = '#ffcf9f';
+  ctx.beginPath(); ctx.arc(cx, cy + 4, 21, 0, Math.PI * 2); ctx.fill();
+  ctx.fillStyle = INK;
+  ctx.fillRect(cx - 21, cy - 4, 42, 11);
+  ctx.fillStyle = '#ffffff';
+  ctx.beginPath(); ctx.arc(cx - 9, cy + 1, 4, 0, Math.PI * 2); ctx.fill();
+  ctx.beginPath(); ctx.arc(cx + 9, cy + 1, 4, 0, Math.PI * 2); ctx.fill();
+  ctx.fillStyle = TEAL;
+  ctx.beginPath(); ctx.arc(cx, cy - 14, 23, Math.PI, 0); ctx.closePath(); ctx.fill();
+  ctx.fillRect(cx - 27, cy - 16, 54, 7);
+  ctx.strokeStyle = INK;
+  ctx.lineWidth = 3;
+  ctx.beginPath(); ctx.arc(cx, cy + 13, 8, 0.15 * Math.PI, 0.85 * Math.PI); ctx.stroke();
+  rr(cx - 30, cy + 42, 60, 24, 8);
+  ctx.fillStyle = CORAL;
+  ctx.fill();
+  ctx.strokeStyle = INK;
+  ctx.lineWidth = 2.5;
+  ctx.stroke();
+  text('HE DID IT', cx, cy + 55, 13, '#ffffff', 'center');
+}
+
 function drawPlay() {
-  const r = S.round;
-  g.fillStyle = PAPER; g.fillRect(0, 60, W, H - 104);
-  drawPanel(PANEL.lx, r.objects, 'ORIGINAL', GREEN, S.seed + S.sceneIdx);
-  drawPanel(PANEL.rx, r.altered, "THE FORGER'S COPY", RED, S.seed + S.sceneIdx);
-  markers(PANEL.lx); markers(PANEL.rx);
-  const found = r.diffs.filter((d) => d.found).length;
-  const remain = r.diffs.length - found;
-  g.fillStyle = INK; rr(24, 546, 560, 54, 12); g.fill();
-  txt(`${found} OF ${r.diffs.length} FOUND · ${remain} REMAIN`, 304, 574, 30, '#ffd93b', 'center', 900);
-  button('hint', 600, 546, 196, 54, 'HINT', S.bonus.hint ? 'free (bonus)' : '−150 pts');
-  button('freeze', 812, 546, 196, 54, 'FREEZE TIMER', '−100 pts · 10s');
-  button('atlas', 1024, 546, 110, 54, 'ATLAS', '');
-  button('codex', 1146, 546, 110, 54, 'CODEX', '');
-  const left = r.diffs.filter((d) => !d.found);
-  g.fillStyle = '#ffe9a8'; rr(24, 610, 1232, 50, 12); g.fill();
-  g.strokeStyle = INK; g.lineWidth = 3; g.stroke();
-  let chain;
-  if (left.length >= 2) chain = `FORGER'S CHAIN — NEXT: ${left[0].trick.say(left[0].name)}  ·  THEN: ${left[1].trick.say(left[1].name)} — catch both before he slips out`;
-  else if (left.length === 1) chain = `LAST MARK — ${left[0].trick.say(left[0].name)} — catch it before he slips out`;
-  else chain = 'CHAIN BROKEN — every mark caught.';
-  let chainSize = 22;
-  g.font = `900 ${chainSize}px system-ui, sans-serif`;
-  while (g.measureText(chain).width > 1180 && chainSize > 13) {
-    chainSize -= 1;
-    g.font = `900 ${chainSize}px system-ui, sans-serif`;
+  ctx.fillStyle = CREAM;
+  ctx.fillRect(0, 0, W, H);
+  header();
+  const scene = SCENES[state.round % SCENES.length];
+  const diff = DIFFICULTIES[state.difficulty];
+  const found = foundCount();
+  const remain = state.diffs.length - found;
+  text(`${found} OF ${state.diffs.length} FOUND · ${remain} REMAIN`, 24, 88, 40, INK);
+  text(`ROUND ${state.round + 1}/12 · ${scene.name.toUpperCase()} · ${diff.name}`,
+    1256, 76, 20, TEAL, 'right');
+  // Escape timer.
+  const secs = Math.max(0, Math.ceil(state.timeLeft));
+  const urgent = secs <= 20 && state.roundState === 'playing';
+  rr(946, 88, 310, 26, 13);
+  ctx.fillStyle = '#e9e2cf';
+  ctx.fill();
+  const frac = Math.max(0, state.timeLeft / diff.seconds);
+  rr(946, 88, Math.max(26, 310 * frac), 26, 13);
+  ctx.fillStyle = urgent ? '#e63946' : CORAL;
+  ctx.fill();
+  text(state.roundState === 'playing' ? `HE SLIPS OUT IN ${secs}s` : 'THE DOOR IS SHUT',
+    1101, 102, 17, INK, 'center');
+  drawPanel(LEFT_X, state.original, 'ORIGINAL', 'left');
+  drawPanel(RIGHT_X, state.forged, 'FORGED COPY', 'right');
+  drawForgerBadge();
+  // NEXT / THEN intent strip: his plan, in words.
+  rr(24, 650, W - 48, 58, 14);
+  ctx.fillStyle = '#14213d';
+  ctx.fill();
+  const unfound = state.diffs.filter((d) => !d.found);
+  let strip;
+  if (state.roundState === 'cleared') {
+    strip = 'CAUGHT IN THE ACT — every change circled. He is already eyeing the next scene.';
+  } else if (state.roundState === 'escaped') {
+    strip = `HE SLIPPED OUT — ${remain} change${remain === 1 ? '' : 's'} circled in red. Study them, then chase him.`;
+  } else if (unfound.length === 1) {
+    strip = `LAST ONE: ${unfound[0].trick.say} — find it before he slips out!`;
+  } else {
+    strip = `NEXT: ${unfound[0].trick.say}  ·  THEN: ${unfound[1].trick.say} — catch both!`;
   }
-  txt(chain, W / 2, 636, chainSize, INK, 'center', 900);
-  if (performance.now() < S.msgUntil) txt(S.msg, W / 2, 692, 21, '#5b3a1e', 'center', 800);
-  txt(`${r.scene.name} — ${r.scene.sub} · click either print · wrong click −25 pts −3s · found +4s`,
-    W / 2, 726, 18, '#5b6b87', 'center', 700);
+  text(strip, W / 2, 680, 22, '#ffd60a', 'center', 800);
+  text('Click either picture · H hint (−50) · A atlas · C codex · 1/2/3 difficulty · arrows + Enter · R restart campaign',
+    W / 2, 726, 17, '#5b6b76', 'center', 700);
+  footer();
+  if (state.roundState !== 'playing') {
+    const cleared = state.roundState === 'cleared';
+    rr(W / 2 - 330, 330, 660, 128, 20);
+    ctx.fillStyle = cleared ? '#06d6a0' : CORAL;
+    ctx.fill();
+    ctx.strokeStyle = INK;
+    ctx.lineWidth = 5;
+    ctx.stroke();
+    text(cleared ? 'SCENE CLEAN — FORGER CORNERED!' : 'HE SLIPPED OUT THE BACK!',
+      W / 2, 372, 34, '#ffffff', 'center');
+    text(cleared
+      ? `${state.diffs.length}/${state.diffs.length} found · ${state.mistakes} wrong clicks · +${state.roundScore || 0}`
+      : `${found}/${state.diffs.length} found · ${remain} unseen, circled in red`,
+      W / 2, 408, 21, '#ffffff', 'center', 800);
+    button(W / 2 - 150, 470, 300, 54,
+      state.round >= 11 ? 'SEE THE LEDGER →' : 'CHASE HIM → [N]', advance, '#ffd60a', INK, 22);
+  }
 }
 
-function drawChoice() {
-  g.fillStyle = PAPER; g.fillRect(0, 60, W, H - 104);
-  const last = S.ledger[S.ledger.length - 1];
-  txt(S.lastCleared ? 'PRINT RESTORED — THE FORGER SLIPS TO THE NEXT SCENE' : 'HE SLIPPED OUT — BUT THE TRAIL IS WARM',
-    W / 2, 128, 34, INK, 'center', 900);
-  txt(`${last.scene}: ${last.found}/${last.total} marks · ${last.time}s · ${last.wrong} wrong · time bonus +${S.lastBonus} · score ${S.score.toLocaleString()}`,
-    W / 2, 172, 22, '#5b6b87', 'center', 800);
-  txt('Pick one edge for the next scene — the other two are gone:', W / 2, 228, 22, INK, 'center', 800);
-  const cards = [
-    ['edge-time', '+25 SECONDS', 'more time before he slips out', '#2470c9'],
-    ['edge-double', 'DOUBLE POINTS', 'every mark pays ×2 next scene', '#d92b2b'],
-    ['edge-hint', 'FREE HINT', 'one magnifier, no 150-pt cost', '#1e9e57'],
-  ];
-  cards.forEach(([id, label, sub, c], i) => {
-    button(id, 90 + i * 390, 280, 340, 170, label, sub, c, '#ffffff');
-    txt(['◷', '×2', '◎'][i], 260 + i * 390, 330, 54, '#ffffff', 'center', 900);
-  });
-  txt(`Next: scene ${S.sceneIdx + 2} of 12 — ${SCENES[S.sceneIdx + 1].name} (${SCENES[S.sceneIdx + 1].sub})`,
-    W / 2, 540, 24, INK, 'center', 900);
-  txt('The chain grows: one more mark hides in the next print, and his timer runs shorter.',
-    W / 2, 584, 20, '#5b6b87', 'center', 700);
-}
+// ---------- atlas ----------
 
 function drawAtlas() {
-  g.fillStyle = PAPER; g.fillRect(0, 60, W, H - 104);
-  txt('THE FORGER\u2019S ATLAS — EVERY PRINT HE TOUCHED', W / 2, 102, 32, INK, 'center', 900);
-  const nums = [['720', 'ROUND COMBINATIONS'], ['12', 'DAYLIGHT SCENES'], ['20', 'FORGER TRICKS'], ['3', 'DIFFICULTIES']];
-  nums.forEach(([n, label], i) => {
-    const x = 60 + i * 305;
-    g.fillStyle = ['#d92b2b', '#2470c9', '#1e9e57', '#f07f13'][i];
-    rr(x, 128, 275, 104, 14); g.fill();
-    txt(n, x + 137, 168, 58, '#ffffff', 'center', 900);
-    txt(label, x + 137, 214, 17, '#ffe9a8', 'center', 900);
+  ctx.fillStyle = CREAM;
+  ctx.fillRect(0, 0, W, H);
+  header();
+  text('THE TWINPRINT ATLAS', 24, 102, 46, INK);
+  text('one forger, twelve daylight scenes, nowhere to hide', 26, 140, 21, TEAL, 'left', 700);
+  const stats = [
+    ['12', 'DAYLIGHT SCENES'], ['720', 'ROUNDS'], ['20', 'FORGER TRICKS'], ['3', 'DIFFICULTIES'],
+  ];
+  stats.forEach(([num, label], i) => {
+    const x = 24 + i * 312;
+    rr(x, 164, 296, 168, 18);
+    ctx.fillStyle = ['#118ab2', CORAL, '#ffb703', '#06d6a0'][i];
+    ctx.fill();
+    ctx.strokeStyle = INK;
+    ctx.lineWidth = 4;
+    ctx.stroke();
+    text(num, x + 148, 232, 104, '#ffffff', 'center');
+    text(label, x + 148, 304, 24, '#ffffff', 'center');
   });
   SCENES.forEach((scene, i) => {
-    const x = 40 + (i % 4) * 308, y = 248 + Math.floor(i / 4) * 152;
-    g.save(); rr(x, y, 284, 102, 10); g.clip();
-    g.translate(x, y - 64); g.scale(284 / PANEL.w, 284 / PANEL.w);
-    drawBackdrop(g, scene, PANEL.w, PANEL.h, S.seed + i);
-    for (const o of scene.build(mulberry(S.seed * 100003 + i * 7717 + S.diff * 131))) drawObject(g, o);
-    g.restore();
-    g.strokeStyle = INK; g.lineWidth = 3; rr(x, y, 284, 102, 10); g.stroke();
-    const diffs = Math.max(5, Math.min(12, 7 + Math.floor(i / 2) + DIFFS[S.diff].diffs));
-    txt(`${i + 1}. ${scene.name}`, x + 4, y + 120, 18, INK, 'left', 900);
-    txt(`${diffs} marks${S.cleared.has(i) ? ' · RESTORED ✓' : i === S.sceneIdx ? ' · YOU ARE HERE' : ''}`,
-      x + 4, y + 142, 15, S.cleared.has(i) ? GREEN : '#5b6b87', 'left', 800);
+    const col = i % 2;
+    const row = Math.floor(i / 2);
+    const x = 24 + col * 624;
+    const y = 356 + row * 56;
+    rr(x, y, 608, 48, 12);
+    ctx.fillStyle = '#ffffff';
+    ctx.fill();
+    ctx.strokeStyle = 'rgba(34,48,60,0.35)';
+    ctx.lineWidth = 2;
+    ctx.stroke();
+    text(`${i + 1}. ${scene.name}`, x + 16, y + 25, 22, INK);
+    scene.palette.forEach((c, k) => {
+      ctx.fillStyle = c;
+      ctx.beginPath();
+      ctx.arc(x + 296 + k * 26, y + 24, 11, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.strokeStyle = 'rgba(34,48,60,0.4)';
+      ctx.stroke();
+    });
+    text(scene.props.slice(0, 3).join(' · '), x + 592, y + 25, 16, '#5b6b76', 'right', 700);
   });
-  button('back', 1060, 700, 180, 46, 'BACK', '');
+  footer();
+}
+
+// ---------- codex ----------
+
+function sampleProp(type, seed) {
+  const rng = makeRng(seed);
+  const palette = SCENES[seed % SCENES.length].palette;
+  return {
+    type, x: 0, y: 0, s: 0.62,
+    color: palette[0], color2: palette[3],
+    num: 3 + Math.floor(rng() * 5), pattern: seed % 3, bands: 1,
+    cap: seed % 3, emblem: seed % 4, open: true,
+    flip: false, rot: 0, visible: true, alpha: 1, sprout: false, touched: true,
+  };
 }
 
 function drawCodex() {
-  g.fillStyle = PAPER; g.fillRect(0, 60, W, H - 104);
-  txt('CODEX — THE FORGER\u2019S 20 TRICKS, BEFORE → AFTER', W / 2, 98, 32, INK, 'center', 900);
-  const samples = ['stall', 'crate', 'sign', 'cat', 'sign', 'umbrella', 'sign', 'tree',
-    'boat', 'tent', 'house', 'flag', 'sign', 'house', 'person', 'balloon', 'clock',
-    'house', 'person', 'stall'];
+  ctx.fillStyle = CREAM;
+  ctx.fillRect(0, 0, W, H);
+  header();
+  text("THE FORGER'S CODEX — 20 TRICKS", 24, 100, 42, INK);
+  text('every change he can make, before → after. Learn his handwriting.',
+    26, 136, 20, TEAL, 'left', 700);
+  const types = ['stall', 'sign', 'tree', 'crate', 'umbrella', 'clock', 'balloon', 'crate',
+    'window', 'flag', 'window', 'hat', 'kite', 'cup', 'bottle', 'book', 'bench', 'basket',
+    'wheel', 'ball'];
   TRICKS.forEach((trick, i) => {
-    const x = 36 + (i % 5) * 248, y = 126 + Math.floor(i / 5) * 138;
-    g.fillStyle = '#ffffff'; rr(x, y, 232, 126, 12); g.fill();
-    g.strokeStyle = INK; g.lineWidth = 3; g.stroke();
-    const type = samples[i];
-    const base = { type, x: 0, y: 0, s: 0.52, c: i % 9, c2: (i + 5) % 9, pat: 1, n: 4,
-      letter: 'B', rot: 0, flip: 1, lit: false, open: false, count: 3, dir: 1,
-      shadow: true, thick: false, hat: 0, hands: 2, gone: false, dup: false };
-    const before = Object.assign({}, base, { x: x + 56, y: y + 96 });
-    const after = Object.assign({}, base, { x: x + 168, y: y + 96 });
-    trick.apply(after);
-    if (trick.id === 'move') after.x = x + 168;
-    drawObject(g, before); drawObject(g, after);
-    txt('→', x + 116, y + 62, 26, RED, 'center', 900);
-    txt(`${i + 1}. ${trick.name.toUpperCase()}`, x + 116, y + 20, 17, INK, 'center', 900);
+    const col = i % 5;
+    const row = Math.floor(i / 5);
+    const x = 24 + col * 250;
+    const y = 158 + row * 140;
+    rr(x, y, 234, 128, 14);
+    ctx.fillStyle = '#ffffff';
+    ctx.fill();
+    ctx.strokeStyle = 'rgba(34,48,60,0.35)';
+    ctx.lineWidth = 2;
+    ctx.stroke();
+    text(`${i + 1}. ${trick.name}`, x + 14, y + 22, 19, CORAL);
+    const before = sampleProp(types[i], i * 7 + 3);
+    before.x = x + 58; before.y = y + 78;
+    const after = { ...before, x: x + 172, y: y + 78 };
+    const extras = [];
+    const partner = { ...sampleProp('crate', i + 40), x: x + 172, y: y + 78, visible: true, touched: false };
+    trick.apply(after, makeRng(i * 13 + 5), SCENES[i % SCENES.length], extras, [after, partner]);
+    // Tricks clamp to panel coordinates; pin the demo prop back into its card,
+    // keeping only the offset that is the point of the trick.
+    after.x = x + 172 + (trick.id === 'shift' ? 34 : 0);
+    after.y = y + 78 - (trick.id === 'lift' ? 30 : 0);
+    paintProp(ctx, before);
+    for (const extra of extras) {
+      extra.x = x + 138;
+      extra.y = y + 88;
+      extra.s = 0.5;
+      paintProp(ctx, extra);
+      after.x = x + 198;
+    }
+    if (trick.id === 'swapplace') {
+      partner.x = x + 172;
+      partner.y = y + 78;
+      paintProp(ctx, partner);
+    } else if (after.visible) paintProp(ctx, after);
+    else text('✕ GONE', x + 172, y + 78, 20, '#e63946', 'center');
+    text('→', x + 117, y + 78, 26, TEAL, 'center');
   });
-  txt('Every mark is one of these 20 — the NEXT/THEN strip names the next two in words.',
-    36, 700, 20, '#5b6b87', 'left', 800);
-  button('back', 1060, 680, 180, 46, 'BACK', '');
+  footer();
 }
 
-function gradeOf() {
-  const found = S.ledger.reduce((a, l) => a + l.found, 0);
-  const total = S.ledger.reduce((a, l) => a + l.total, 0);
-  const frac = total ? found / total : 0;
-  const acc = found + S.totalWrong ? found / (found + S.totalWrong) : 1;
-  const v = frac * 0.75 + acc * 0.25;
-  return v >= 0.92 ? 'S' : v >= 0.82 ? 'A' : v >= 0.7 ? 'B' : v >= 0.55 ? 'C' : 'D';
-}
+// ---------- end ledger ----------
+
 function drawEnd() {
-  g.fillStyle = PAPER; g.fillRect(0, 60, W, H - 104);
-  const found = S.ledger.reduce((a, l) => a + l.found, 0);
-  const total = S.ledger.reduce((a, l) => a + l.total, 0);
-  const acc = found + S.totalWrong ? Math.round(100 * found / (found + S.totalWrong)) : 100;
-  txt('CASE CLOSED — THE FORGER IS CAUGHT', 470, 112, 36, INK, 'center', 900);
-  g.fillStyle = AMBER; g.beginPath(); g.arc(1080, 156, 66, 0, 7); g.fill();
-  g.strokeStyle = INK; g.lineWidth = 5; g.stroke();
-  txt('GRADE', 1080, 120, 18, INK, 'center', 900);
-  txt(gradeOf(), 1080, 170, 64, INK, 'center', 900);
-  txt(`${S.score.toLocaleString()} PTS`, 470, 162, 44, RED, 'center', 900);
-  txt(`${found}/${total} marks caught · ${acc}% accuracy · ${S.totalWrong} wrong clicks · ${S.totalHints} hints · ${S.cleared.size}/12 prints restored`,
-    490, 204, 20, '#5b6b87', 'center', 800);
-  const cols = [['SCENE', 60], ['MARKS', 420], ['TIME', 540], ['WRONG', 650], ['HINTS', 760], ['SCORE', 880], ['VERDICT', 1010]];
-  g.fillStyle = INK; rr(40, 238, 1200, 40, 10); g.fill();
-  for (const [label, x] of cols) txt(label, x, 259, 18, '#ffd93b', 'left', 900);
-  S.ledger.forEach((l, i) => {
-    const y = 300 + i * 34;
-    if (i % 2 === 0) { g.fillStyle = '#f3e5c3'; g.fillRect(40, y - 16, 1200, 32); }
-    txt(`${i + 1}. ${l.scene}`, 60, y, 19, INK, 'left', 800);
-    txt(`${l.found}/${l.total}`, 420, y, 19, INK);
-    txt(`${l.time}s`, 540, y, 19, INK);
-    txt(String(l.wrong), 650, y, 19, INK);
-    txt(String(l.hints), 760, y, 19, INK);
-    txt(l.score.toLocaleString(), 880, y, 19, INK);
-    txt(l.cleared ? 'RESTORED ✓' : 'SLIPPED OUT', 1010, y, 18, l.cleared ? GREEN : RED, 'left', 900);
+  ctx.fillStyle = CREAM;
+  ctx.fillRect(0, 0, W, H);
+  header();
+  text('CASE LEDGER — THE FORGER, GRADED', 24, 102, 44, INK);
+  const found = state.ledger.reduce((a, r) => a + r.found, 0);
+  const total = state.ledger.reduce((a, r) => a + r.total, 0);
+  const mistakes = state.ledger.reduce((a, r) => a + r.mistakes, 0);
+  const time = state.ledger.reduce((a, r) => a + r.time, 0);
+  text(`${found} of ${total} changes caught · ${mistakes} wrong clicks · ${state.hints} hints · ${time}s on his trail`,
+    26, 140, 21, TEAL, 'left', 700);
+  // Table.
+  const tx = 24;
+  const ty = 168;
+  rr(tx, ty, 820, 520, 16);
+  ctx.fillStyle = '#ffffff';
+  ctx.fill();
+  ctx.strokeStyle = INK;
+  ctx.lineWidth = 3;
+  ctx.stroke();
+  const cols = [tx + 22, tx + 430, tx + 540, tx + 650, tx + 798];
+  text('SCENE', cols[0], ty + 30, 18, '#5b6b76');
+  text('FOUND', cols[1], ty + 30, 18, '#5b6b76', 'center');
+  text('TIME', cols[2], ty + 30, 18, '#5b6b76', 'center');
+  text('WRONG', cols[3], ty + 30, 18, '#5b6b76', 'center');
+  text('SCORE', cols[4], ty + 30, 18, '#5b6b76', 'right');
+  state.ledger.forEach((row, i) => {
+    const y = ty + 68 + i * 37;
+    if (i % 2 === 0) {
+      ctx.fillStyle = '#fff8e6';
+      ctx.fillRect(tx + 8, y - 17, 804, 34);
+    }
+    text(`${i + 1}. ${row.scene}`, cols[0], y, 21, INK, 'left', 800);
+    text(`${row.found}/${row.total}`, cols[1], y, 21, row.found === row.total ? '#06a87c' : CORAL, 'center');
+    text(`${row.time}s`, cols[2], y, 21, INK, 'center', 700);
+    text(String(row.mistakes), cols[3], y, 21, INK, 'center', 700);
+    text(String(row.score), cols[4], y, 21, INK, 'right');
   });
-  button('again', 490, 716 - 24, 300, 48, 'NEW CASE (ENTER)', '');
+  // Grade stamp.
+  const g = grade();
+  rr(880, 168, 376, 330, 20);
+  ctx.fillStyle = '#14213d';
+  ctx.fill();
+  ctx.strokeStyle = INK;
+  ctx.lineWidth = 4;
+  ctx.stroke();
+  text('GRADE', 1068, 216, 30, '#ffd60a', 'center');
+  text(g, 1068, 348, 190, '#ffffff', 'center');
+  const verdict = {
+    S: 'CAUGHT RED-HANDED. Case closed.',
+    A: 'Cornered. He barely slipped a stitch.',
+    B: 'Tracked and tagged. He limps away.',
+    C: 'Half his tricks still walk free.',
+    D: 'He framed the copy and left smiling.',
+  }[g];
+  text(verdict, 1068, 462, 20, '#cdeef2', 'center', 800);
+  button(880, 522, 376, 62, 'PLAY AGAIN [R]', startCampaign, CORAL, '#ffffff', 24);
+  button(880, 600, 376, 52, 'ATLAS [A]', () => { state.screen = 'atlas'; }, '#118ab2', '#ffffff', 21);
+  text(`TOTAL SCORE ${state.score}`, 1068, 692, 28, INK, 'center');
+  footer();
 }
 
-function drawTitle() {
-  g.fillStyle = PAPER; g.fillRect(0, 60, W, H - 104);
-  txt('TWINPRINT', W / 2, 140, 84, INK, 'center', 900);
-  txt('The forger is still in the room — he altered the second print.', W / 2, 196, 27, RED, 'center', 900);
-  txt('Two near-identical prints. Click every mark he left before his timer runs out.', W / 2, 234, 21, '#5b6b87', 'center', 700);
-  const keep = S.round;
-  S.round = genRound(S.seed, 0, S.diff);
-  g.save(); g.translate(300, 268); g.scale(0.52, 0.52);
-  drawBackdrop(g, S.round.scene, PANEL.w, PANEL.h, S.seed);
-  for (const o of S.round.objects) drawObject(g, o);
-  g.restore();
-  g.save(); g.translate(660, 268); g.scale(0.52, 0.52);
-  drawBackdrop(g, S.round.scene, PANEL.w, PANEL.h, S.seed);
-  for (const o of S.round.altered) drawObject(g, o);
-  g.restore();
-  S.round = keep;
-  g.strokeStyle = INK; g.lineWidth = 3;
-  rr(300, 268, PANEL.w * 0.52, PANEL.h * 0.52, 10); g.stroke();
-  rr(660, 268, PANEL.w * 0.52, PANEL.h * 0.52, 10); g.stroke();
-  DIFFS.forEach((d, i) => {
-    const sel = S.diff === i;
-    button('diff' + i, 250 + i * 280, 540, 240, 74,
-      `${d.name.toUpperCase()}${sel ? ' ●' : ''}`,
-      `${d.diffs > 0 ? '+' : ''}${d.diffs} marks · time ×${d.time} · score ×${d.score}`,
-      sel ? INK : '#ffffff', sel ? '#ffd93b' : INK);
-  });
-  button('start', 440, 636, 400, 64, 'START THE CASE', '12 scenes · Enter', RED, '#ffffff');
-  button('atlas', 880, 636, 150, 64, 'ATLAS', '');
-  button('codex', 1050, 636, 150, 64, 'CODEX', '');
+// ---------- input ----------
+
+function canvasPoint(event) {
+  const rect = canvas.getBoundingClientRect();
+  return {
+    x: (event.clientX - rect.left) * (W / rect.width),
+    y: (event.clientY - rect.top) * (H / rect.height),
+  };
 }
 
-// ---------- loop / input ----------
-function frame(ts) {
-  const dt = Math.min(0.05, (ts - S.lastTs) / 1000 || 0);
-  S.lastTs = ts;
-  if (S.screen === 'play' && S.round && !S.round.done) {
-    const r = S.round;
-    r.elapsed += dt;
-    if (r.freeze > 0) r.freeze -= dt;
-    else {
-      r.timeLeft -= dt;
-      if (r.timeLeft <= 0) { r.timeLeft = 0; r.done = true; finishScene(false); }
+canvas.addEventListener('pointerdown', (event) => {
+  const p = canvasPoint(event);
+  for (const b of [...state.buttons].reverse()) {
+    if (p.x >= b.x && p.x <= b.x + b.w && p.y >= b.y && p.y <= b.y + b.h) {
+      b.action();
+      updateStatus();
+      return;
     }
   }
-  S.buttons = [];
-  banner();
-  ({ title: drawTitle, play: drawPlay, choice: drawChoice, atlas: drawAtlas, codex: drawCodex, end: drawEnd })[S.screen]();
-  footer();
+  if (state.screen !== 'play') return;
+  if (p.y >= PANEL_Y && p.y <= PANEL_Y + PANEL_H) {
+    if (p.x >= LEFT_X && p.x <= LEFT_X + PANEL_W) clickPanel(p.x - LEFT_X, p.y - PANEL_Y, 'left');
+    else if (p.x >= RIGHT_X && p.x <= RIGHT_X + PANEL_W) {
+      state.cursor = { x: p.x - RIGHT_X, y: p.y - PANEL_Y };
+      clickPanel(p.x - RIGHT_X, p.y - PANEL_Y, 'right');
+    }
+  }
+});
+
+window.addEventListener('keydown', (event) => {
+  const key = event.key.toLowerCase();
+  if (key === 'a') state.screen = state.screen === 'atlas' ? 'play' : 'atlas';
+  else if (key === 'c') state.screen = state.screen === 'codex' ? 'play' : 'codex';
+  else if (key === 'escape') state.screen = state.ledger.length >= 12 ? 'end' : 'play';
+  else if (key === 'h') useHint();
+  else if (key === 'r') startCampaign();
+  else if (key === 'n' || key === ' ') {
+    if (state.screen === 'play' && state.roundState !== 'playing') advance();
+    event.preventDefault();
+  } else if (['1', '2', '3'].includes(key)) {
+    state.difficulty = Number(key) - 1;
+    startCampaign();
+  } else if (key.startsWith('arrow')) {
+    const step = event.shiftKey ? 42 : 16;
+    if (key === 'arrowleft') state.cursor.x = Math.max(10, state.cursor.x - step);
+    if (key === 'arrowright') state.cursor.x = Math.min(PANEL_W - 10, state.cursor.x + step);
+    if (key === 'arrowup') state.cursor.y = Math.max(10, state.cursor.y - step);
+    if (key === 'arrowdown') state.cursor.y = Math.min(PANEL_H - 10, state.cursor.y + step);
+    event.preventDefault();
+  } else if (key === 'enter') {
+    clickPanel(state.cursor.x, state.cursor.y, 'right');
+  }
+  updateStatus();
+});
+
+// ---------- boot, shots, autotest ----------
+
+function fabricateLedger() {
+  const rng = makeRng(BASE_SEED * 31 + 7);
+  state.ledger = SCENES.map((scene, i) => {
+    const total = DIFFICULTIES[state.difficulty].diffs;
+    const found = i === 7 ? total - 1 : total;
+    const time = 24 + Math.floor(rng() * 34);
+    const mistakes = Math.floor(rng() * 3);
+    return {
+      scene: scene.name, found, total, time, mistakes,
+      score: found * 140 + Math.floor(rng() * 300),
+    };
+  });
+  state.score = state.ledger.reduce((a, r) => a + r.score, 0);
+  state.hints = 2;
+}
+
+function boot() {
+  startCampaign();
+  if (SHOT === 'play') {
+    state.diffs.slice(0, 4).forEach((d) => { d.found = true; });
+    state.score = 4 * 174;
+    state.timeLeft = 74;
+    state.elapsed = 21;
+  } else if (SHOT === 'atlas') {
+    state.screen = 'atlas';
+  } else if (SHOT === 'codex') {
+    state.screen = 'codex';
+  } else if (SHOT === 'end') {
+    fabricateLedger();
+    state.screen = 'end';
+  }
+  updateStatus();
+  if (AUTOTEST) runAutotest();
+}
+
+function runAutotest() {
+  startCampaign();
+  clickPanel(8, 8, 'left'); // one deliberate wrong click
+  let rounds = 0;
+  while (state.screen === 'play' && rounds < 20) {
+    for (const diff of state.diffs) {
+      if (!diff.found) clickPanel(diff.targets[0].x, diff.targets[0].y, 'right');
+    }
+    if (state.roundState !== 'cleared') break;
+    rounds++;
+    advance();
+  }
+  const result = `AUTOTEST ${state.screen === 'end' ? 'PASS' : 'FAIL'} rounds=${rounds} ` +
+    `grade=${grade()} score=${state.score} ledger=${state.ledger.length}`;
+  statusEl.textContent = result;
+  document.title = result;
+  window.TWINPRINT_AUTOTEST = result;
+}
+
+window.TWINPRINT = { state, clickPanel, advance, startCampaign, grade };
+
+function frame(now) {
+  const dt = Math.min(0.05, (now - state.lastTime) / 1000);
+  state.lastTime = now;
+  if (!SHOT && !AUTOTEST && state.screen === 'play' && state.roundState === 'playing') {
+    state.elapsed += dt;
+    state.timeLeft -= dt;
+    if (state.timeLeft <= 0) {
+      state.timeLeft = 0;
+      escape();
+    }
+  }
+  state.buttons = [];
+  if (state.screen === 'atlas') drawAtlas();
+  else if (state.screen === 'codex') drawCodex();
+  else if (state.screen === 'end') drawEnd();
+  else drawPlay();
   requestAnimationFrame(frame);
 }
-function toLogical(ev) {
-  const rect = canvas.getBoundingClientRect();
-  return [(ev.clientX - rect.left) * W / rect.width, (ev.clientY - rect.top) * H / rect.height];
-}
-canvas.addEventListener('pointerdown', (ev) => {
-  const [x, y] = toLogical(ev);
-  for (const b of S.buttons) {
-    if (x >= b.x && x <= b.x + b.w && y >= b.y && y <= b.y + b.h) { press(b.id); return; }
-  }
-  if (S.screen === 'play') {
-    if (x >= PANEL.lx && x <= PANEL.lx + PANEL.w && y >= PANEL.y && y <= PANEL.y + PANEL.h)
-      clickPanel(x - PANEL.lx, y - PANEL.y);
-    else if (x >= PANEL.rx && x <= PANEL.rx + PANEL.w && y >= PANEL.y && y <= PANEL.y + PANEL.h)
-      clickPanel(x - PANEL.rx, y - PANEL.y);
-  }
-});
-function press(id) {
-  if (id === 'start' || id === 'again') startCampaign(S.seed, S.diff);
-  else if (id.startsWith('diff')) S.diff = Number(id.slice(4));
-  else if (id === 'hint') useHint();
-  else if (id === 'freeze') useFreeze();
-  else if (id === 'atlas' || id === 'codex') { S.returnTo = S.screen; S.screen = id; }
-  else if (id === 'back') S.screen = S.returnTo === 'play' && S.round ? 'play' : 'title';
-  else if (id.startsWith('edge-')) {
-    if (id === 'edge-time') S.bonus.time = 25;
-    if (id === 'edge-double') S.bonus.double = true;
-    if (id === 'edge-hint') S.bonus.hint = true;
-    S.sceneIdx++;
-    startScene();
-  }
-}
-window.addEventListener('keydown', (ev) => {
-  const k = ev.key.toLowerCase();
-  if (k === 'enter' && (S.screen === 'title' || S.screen === 'end')) startCampaign(S.seed, S.diff);
-  else if (k === 'h' && S.screen === 'play') useHint();
-  else if (k === 'f' && S.screen === 'play') useFreeze();
-  else if (k === 'a') press('atlas');
-  else if (k === 'c') press('codex');
-  else if (k === 'escape') press('back');
-  else if (['1', '2', '3'].includes(k) && S.screen === 'title') S.diff = Number(k) - 1;
-});
 
-// ---------- autopilot: real rules, simulated hands (shots + playthrough) ----------
-function autoScene(findAll = true, findCount = 99) {
-  const r = S.round;
-  const rng = mulberry(S.seed * 31 + S.sceneIdx * 7 + 5);
-  let found = 0;
-  for (const d of r.diffs) {
-    if (found >= findCount) break;
-    r.elapsed += 6 + rng() * 8;
-    r.timeLeft -= 6 + rng() * 8;
-    if (rng() < 0.16) clickPanel(30 + rng() * 80, 40 + rng() * 60);
-    clickPanel(d.x, d.y);
-    found++;
-    if (S.screen !== 'play') break;
-  }
-  return found;
-}
-function stageShot(kind, seed) {
-  S.seed = seed; S.diff = 1;
-  if (kind === 'cover') {
-    // Play scenes 1-4 for real, then stage scene 5 mid-hunt: 4 of 9 found.
-    startCampaign(seed, 1);
-    for (let i = 0; i < 4; i++) { autoScene(); press(['edge-time', 'edge-double', 'edge-hint', 'edge-time'][i]); }
-    S.round = genRound(seed, 4, 1, 9);
-    S.round.sceneScore = 0;
-    S.screen = 'play';
-    autoScene(false, 4);
-    S.round.timeLeft = 74;
-    S.wrongMark = null; S.hintRing = null;
-    setMsg('Caught: ' + S.round.diffs[3].trick.say(S.round.diffs[3].name) + '  (+150 pts, +4s)');
-    S.msgUntil = performance.now() + 60000;
-  } else if (kind === 'atlas') {
-    startCampaign(seed, 1);
-    for (let i = 0; i < 5; i++) { autoScene(); if (S.screen === 'choice') press('edge-time'); }
-    S.screen = 'atlas';
-  } else if (kind === 'codex') {
-    startCampaign(seed, 1);
-    S.screen = 'codex';
-  } else if (kind === 'end') {
-    startCampaign(seed, 1);
-    for (let i = 0; i < 12; i++) {
-      if (i === 6) { S.score += 400; useHint(); }
-      autoScene();
-      if (S.screen === 'choice') press(['edge-double', 'edge-time', 'edge-hint'][i % 3]);
-    }
-    S.screen = 'end';
-  }
-}
-
-const params = new URLSearchParams(location.search);
-if (params.get('seed')) S.seed = Number(params.get('seed')) || 1;
-if (params.get('shot')) stageShot(params.get('shot'), S.seed);
-window.__twinprint = { S, startCampaign, clickPanel, press, autoScene, genRound, stageShot };
+boot();
 requestAnimationFrame(frame);
